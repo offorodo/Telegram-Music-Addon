@@ -1263,10 +1263,13 @@ async function processTrackUpload(newTrack) {
     return null;
   }
 
+  logCli('INDEXING', `New Telegram audio detected: ${BOLD}${newTrack.title || newTrack.fileName || 'Unknown track'}${RESET} • ID: ${BOLD}${newTrack.id}${RESET}`);
+
   // If track is explicitly flagged to keep, index it and skip duplicate deletion
   if (newTrack.keep) {
     trackIndex.unshift(newTrack);
     saveCache();
+    logCli('LIBRARY', `Added ${BOLD}${newTrack.title}${RESET} • ${newTrack.artist || 'Unknown artist'} • Total: ${BOLD}${trackIndex.length}${RESET}`);
     console.log(`[Keep Flag] Track "${newTrack.title}" marked with /keep. Preserving without deduplication.`);
     return newTrack;
   }
@@ -1275,6 +1278,7 @@ async function processTrackUpload(newTrack) {
   if (!existingDup) {
     trackIndex.unshift(newTrack);
     saveCache();
+    logCli('LIBRARY', `Added ${BOLD}${newTrack.title}${RESET} • ${newTrack.artist || 'Unknown artist'} • ${describeTrackQuality(newTrack)} • Total: ${BOLD}${trackIndex.length}${RESET}`);
     queueUploadedTrackLog(newTrack);
     return newTrack;
   }
@@ -1434,6 +1438,7 @@ async function buildTrackIndex() {
   isIndexing = true;
   fastStartCache.clear();
   try {
+    logCli('INDEXING', `Starting Telegram library scan • Current cache: ${BOLD}${trackIndex.length}${RESET} tracks`);
     const newIndex = [];
     const seenIds = new Set();
     let batchCount = 0;
@@ -1467,6 +1472,7 @@ async function buildTrackIndex() {
       if (batchCount % 25 === 0) {
         trackIndex = newIndex;
         saveCache();
+        logCli('INDEXING', `Scan progress: ${BOLD}${batchCount}${RESET} audio tracks processed`);
       }
     }
 
@@ -1474,6 +1480,7 @@ async function buildTrackIndex() {
     updateMediaCacheCapacity();
     lastIndexed = Date.now();
     saveCache();
+    logCli('INDEXING', `Scan finished: ${BOLD}${batchCount}${RESET} audio tracks discovered • Preparing library`);
     await deduplicateEntireLibrary();
     rebuildWebDavFileMap();
   } catch (err) {
@@ -2117,6 +2124,11 @@ app.get('/search', async (req, res) => {
       const topStr = topMatch
         ? ` -> ID: ${BOLD}${topMatch.id}${RESET}`
         : ` -> ${DIM}No match${RESET}`;
+      if (matches.length > 0) {
+        logCli('FOUND', `${ITALIC}"${q}"${RESET} • ${BOLD}${matches.length}${RESET} result(s) • Top: ${matches[0].title} - ${matches[0].artist || 'Unknown artist'} • ${elapsed}ms`);
+      } else {
+        logCli('NOT FOUND', `${ITALIC}"${q}"${RESET} • No matching tracks • ${elapsed}ms`);
+      }
       logCli('SEARCH', `${ITALIC}"${q}"${RESET} ${DIM}(${matches.length} hits, ${elapsed}ms)${RESET}${topStr}`);
     }
     recordRequest({
