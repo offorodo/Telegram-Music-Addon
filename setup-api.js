@@ -118,6 +118,8 @@ function readEnvMap() {
       }
     }
   }
+  // Render environment variables
+  Object.assign(map, process.env);
   return map;
 }
 
