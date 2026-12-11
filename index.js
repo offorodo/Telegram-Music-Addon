@@ -2658,7 +2658,8 @@ async function streamAudioTrack(trackId, req, res) {
             break;
           }
         }
-        break;
+        // If Telegram's iterator ends before this HTTP range is complete,
+        // continue the outer loop from the exact byte already delivered.
       } catch (iterErr) {
         if (!hasRefreshedRef && isFileReferenceError(iterErr)) {
           hasRefreshedRef = true;
