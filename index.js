@@ -2306,7 +2306,7 @@ async function streamAudioTrack(trackId, req, res) {
   let isConnectionClosed = false;
   let iterator = null;
 
-  req.on('close', () => {
+  const closeIterator = () => {
     isConnectionClosed = true;
     if (iterator) {
       iterator.left = 0;
@@ -2314,6 +2314,15 @@ async function streamAudioTrack(trackId, req, res) {
         iterator.close().catch(() => {});
       }
     }
+  };
+
+  // IncomingMessage 'close' can fire once the request body is complete,
+  // which is normal for GET requests and must not cancel the audio response.
+  req.on('aborted', closeIterator);
+  res.on('close', () => {
+    // A completed response also emits 'close'; only treat an unfinished
+    // response as a client disconnect.
+    if (!res.writableEnded) closeIterator();
   });
 
   try {
@@ -2490,10 +2499,14 @@ async function streamAudioTrack(trackId, req, res) {
     let bytesSent = 0;
 
     const waitForDrain = () => new Promise((resolve) => {
-      const onDrain = () => { req.removeListener('close', onClose); resolve(); };
-      const onClose = () => { res.removeListener('drain', onDrain); resolve(); };
+      const cleanup = () => {
+        res.removeListener('drain', onDrain);
+        res.removeListener('close', onClose);
+      };
+      const onDrain = () => { cleanup(); resolve(); };
+      const onClose = () => { cleanup(); resolve(); };
       res.once('drain', onDrain);
-      req.once('close', onClose);
+      res.once('close', onClose);
     });
 
     const cachedPreamble = fastStartCache.get(trackId);
