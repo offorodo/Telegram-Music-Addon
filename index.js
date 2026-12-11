@@ -95,6 +95,31 @@ const EXT_TO_FORMAT = {
   eac3: 'eac3',
 };
 
+// Use the actual audio codec/container, not Telegram's sometimes-generic MIME
+// label. BitChord/ExoPlayer needs this on extensionless /audio/:id URLs to pick
+// the right extractor (e.g. FLAC must never be advertised as audio/mpeg).
+const AUDIO_MIME_TYPES = {
+  flac: 'audio/flac',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  opus: 'audio/ogg',
+  alac: 'audio/mp4',
+  eac3: 'audio/eac3',
+  'eac3-joc': 'audio/mp4',
+};
+
+function getTrackMimeType(track) {
+  const format = String(track?.format || '').toLowerCase();
+  const existing = String(track?.mimeType || '').toLowerCase().split(';')[0].trim();
+  if (format === 'eac3-joc' || track?.isAtmos) {
+    return ['audio/eac3', 'audio/ec3'].includes(existing) ? 'audio/eac3' : 'audio/mp4';
+  }
+  return AUDIO_MIME_TYPES[format] || (existing.startsWith('audio/') ? existing : 'application/octet-stream');
+}
+
 const ATMOS_REGEX = /\b(atmos|dolby\s*atmos|eac3[-\s]?joc|eac3|ec3|e-ac-3|spatial\s*audio)\b|\[atmos\]|\(atmos\)/i;
 
 function isAudioDocument(doc) {
@@ -753,7 +778,7 @@ async function parseTrackMessage(msg, cacheMedia = true) {
     isrc,
     hasArtwork,
     sizeBytes,
-    mimeType: isAtmos ? 'audio/mp4' : (doc.mimeType || 'audio/mpeg'),
+    mimeType: getTrackMimeType({ format: formatName, isAtmos, mimeType: doc.mimeType }),
     isAtmos: isAtmos || undefined,
     audioModes: isAtmos ? ['DOLBY_ATMOS'] : undefined,
     audioMode: isAtmos ? 'DOLBY_ATMOS' : undefined,
@@ -2237,6 +2262,7 @@ app.get('/stream/:id', (req, res) => {
     format: isAtmos ? 'eac3-joc' : (track.format || 'flac'),
     codec: isAtmos ? 'eac3-joc' : (track.format || 'flac'),
     container: isAtmos ? 'mp4' : (track.format || 'flac'),
+    mimeType: getTrackMimeType(track),
     manifest: 'none',
     encrypted: false,
     audioMode: isAtmos ? 'DOLBY_ATMOS' : 'STEREO',
@@ -2402,7 +2428,7 @@ async function streamAudioTrack(trackId, req, res) {
         const availableInTagCache = cachedTagBuf.length - start;
         if (availableInTagCache >= bytesNeeded) {
           res.status(isRange ? 206 : 200);
-          res.setHeader('Content-Type', track.isAtmos ? 'audio/mp4' : (track.mimeType || (track.format === 'flac' ? 'audio/flac' : 'application/octet-stream')));
+          res.setHeader('Content-Type', getTrackMimeType(track));
           res.setHeader('Accept-Ranges', 'bytes');
           res.setHeader('Connection', 'keep-alive');
           res.setHeader('Keep-Alive', 'timeout=30, max=100');
@@ -2476,7 +2502,7 @@ async function streamAudioTrack(trackId, req, res) {
     });
 
     res.status(isRange ? 206 : 200);
-    res.setHeader('Content-Type', track.isAtmos ? 'audio/mp4' : (track.mimeType || (track.format === 'flac' ? 'audio/flac' : 'application/octet-stream')));
+    res.setHeader('Content-Type', getTrackMimeType(track));
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('Keep-Alive', 'timeout=30, max=100');
@@ -2773,7 +2799,7 @@ function buildWebDavCollectionXml(href, displayName, lastMod = new Date().toUTCS
 
 function buildWebDavFileXml(href, fileName, track) {
   const sizeBytes = track.sizeBytes || 0;
-  const mimeType = track.isAtmos ? 'audio/mp4' : (track.mimeType || (track.format === 'flac' ? 'audio/flac' : 'application/octet-stream'));
+  const mimeType = getTrackMimeType(track);
   let xml = `  <D:response>\n`;
   xml += `    <D:href>${href}</D:href>\n`;
   xml += `    <D:propstat>\n`;
