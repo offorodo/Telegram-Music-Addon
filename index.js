@@ -2407,6 +2407,16 @@ async function streamAudioTrack(trackId, req, res) {
 
     start = Math.max(0, Math.min(start, totalSize - 1));
     end = Math.max(start, Math.min(end, totalSize - 1));
+
+    // Keep every client-requested byte range bounded. Players commonly send
+    // "Range: bytes=0-" which otherwise asks the server to transfer the whole
+    // song in one response. A 1 MiB 206 response lets range-aware players fetch
+    // later portions only as playback actually needs them.
+    const MAX_STREAM_RANGE_BYTES = 1024 * 1024;
+    if (isRange && end - start + 1 > MAX_STREAM_RANGE_BYTES) {
+      end = Math.min(end, start + MAX_STREAM_RANGE_BYTES - 1);
+    }
+
     const bytesNeeded = end - start + 1;
 
     // Detect if request originated from WebDAV (/dav)
