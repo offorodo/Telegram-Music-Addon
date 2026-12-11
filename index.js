@@ -2562,11 +2562,16 @@ async function streamAudioTrack(trackId, req, res) {
     // Stream remaining bytes live from Telegram MTProto
     let currentMedia = media;
     let hasRefreshedRef = false;
+    let retryCount = 0;
+    let noProgressCount = 0;
     let existingCacheBuf = fastStartCache.get(trackId);
     let cacheBytesCollected = existingCacheBuf ? existingCacheBuf.length : 0;
     const preambleChunks = existingCacheBuf ? [existingCacheBuf] : [];
 
+    console.log(`[Audio Stream] START ID: ${trackId} | ${track.title} | range: ${range || 'full'} | expected: ${bytesNeeded} bytes`);
+
     while (bytesSent < bytesNeeded && !isConnectionClosed && !res.writableEnded && !res.destroyed) {
+      const bytesBeforeAttempt = bytesSent;
       const currentBytePos = start + bytesSent;
       // Align request offset to dynamicBlockSize boundary to prevent MTProto 400: OFFSET_INVALID
       const alignedOffset = Math.floor(currentBytePos / dynamicBlockSize) * dynamicBlockSize;
@@ -2661,22 +2666,54 @@ async function streamAudioTrack(trackId, req, res) {
           const freshMedia = await getMediaForTrack(trackId, true);
           if (freshMedia) {
             currentMedia = freshMedia;
+            retryCount = 0;
             console.log(`[FileRef] Refreshed file reference for "${track.title}" (ID: ${trackId}). Resuming stream from byte ${start + bytesSent}...`);
             continue;
           }
         }
+
+        const errorText = String(iterErr?.message || iterErr);
+        const retryable = /TIMEOUT|timed? ?out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENETUNREACH|EHOSTUNREACH|RPC_CALL_FAIL|WORKER_BUSY_TOO_LONG|CONNECTION_NOT_INITED|connection.*closed|socket.*hang up|network/i.test(errorText);
+        if (retryable && retryCount < 3 && !isConnectionClosed && !res.destroyed) {
+          retryCount += 1;
+          console.warn(`[Audio Stream] Retry ${retryCount}/3 for ID ${trackId} at byte ${start + bytesSent}: ${errorText}`);
+          await new Promise(resolve => setTimeout(resolve, 400 * retryCount));
+          continue;
+        }
         throw iterErr;
+      }
+
+      // Telegram iterDownload can occasionally finish without yielding data.
+      // Never leave the HTTP response hanging or silently return a truncated file.
+      if (bytesSent === bytesBeforeAttempt && !isConnectionClosed && !res.destroyed && !res.writableEnded) {
+        noProgressCount += 1;
+        if (noProgressCount <= 3) {
+          console.warn(`[Audio Stream] No data from Telegram for ID ${trackId}; retry ${noProgressCount}/3 at byte ${start + bytesSent}`);
+          await new Promise(resolve => setTimeout(resolve, 400 * noProgressCount));
+          continue;
+        }
+        throw new Error(`Telegram stream made no progress after 3 retries (ID ${trackId}, byte ${start + bytesSent})`);
+      }
+
+      if (bytesSent > bytesBeforeAttempt) {
+        noProgressCount = 0;
+        retryCount = 0;
       }
     }
 
+    if (bytesSent < bytesNeeded && !isConnectionClosed && !res.destroyed) {
+      throw new Error(`Incomplete Telegram stream: sent ${bytesSent}/${bytesNeeded} bytes for track ${trackId}`);
+    }
+
     if (!res.writableEnded && !isConnectionClosed) {
+      console.log(`[Audio Stream] COMPLETE ID: ${trackId} | sent: ${bytesSent}/${bytesNeeded} bytes`);
       res.end();
     }
   } catch (err) {
     if (!isConnectionClosed && !res.destroyed) {
-      console.error(`Audio stream error for track ${trackId}:`, err.message);
+      console.error(`[Audio Stream] FAILED ID: ${trackId} | sent: ${bytesSent}/${bytesNeeded} bytes | ${err.message}`);
       if (!res.headersSent) res.status(500).send(err.message);
-      else res.end();
+      else res.destroy(err);
     }
   }
 }
