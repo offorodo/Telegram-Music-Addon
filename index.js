@@ -2711,9 +2711,9 @@ async function streamAudioTrack(trackId, req, res) {
     }
   } catch (err) {
     if (!isConnectionClosed && !res.destroyed) {
-      console.error(`[Audio Stream] FAILED ID: ${trackId} | sent: ${bytesSent}/${bytesNeeded} bytes | ${err.message}`);
+      console.error(`[Audio Stream] FAILED ID: ${trackId} | ${err.message}`);
       if (!res.headersSent) res.status(500).send(err.message);
-      else res.destroy(err);
+      else res.destroy();
     }
   }
 }
