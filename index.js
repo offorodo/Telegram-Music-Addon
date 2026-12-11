@@ -2408,22 +2408,11 @@ async function streamAudioTrack(trackId, req, res) {
     start = Math.max(0, Math.min(start, totalSize - 1));
     end = Math.max(start, Math.min(end, totalSize - 1));
 
-    // Deliver bounded time windows for open-ended / oversized Range requests.
-    // Approximate bytes per second from the track's known size and duration:
-    // first request gets ~15 seconds; later seeks/continuations get ~20 seconds.
-    // The player can request the next window when its buffer needs it.
-    const durationSeconds = Number(track.duration) || 0;
-    if (isRange && durationSeconds > 0) {
-      const secondsPerWindow = start === 0 ? 15 : 20;
-      const estimatedBytesPerSecond = totalSize / durationSeconds;
-      const windowBytes = Math.max(128 * 1024, Math.floor(estimatedBytesPerSecond * secondsPerWindow));
-      if (end - start + 1 > windowBytes) {
-        end = Math.min(end, start + windowBytes - 1);
-      }
-    } else if (isRange && end - start + 1 > 1024 * 1024) {
-      // Fallback for tracks without duration metadata.
-      end = Math.min(end, start + 1024 * 1024 - 1);
-    }
+    // Honour the client's requested byte range exactly. BitChord's player
+    // controls buffering and seeking; shortening an open-ended Range response
+    // can make ExoPlayer interpret a valid partial body as an unexpected EOF.
+    // Keep the HTTP Content-Range and Content-Length aligned with the bytes
+    // actually requested, while Telegram is fetched internally in MTProto blocks.
 
     const bytesNeeded = end - start + 1;
 
